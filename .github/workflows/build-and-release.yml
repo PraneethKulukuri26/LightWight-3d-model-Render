@@ -1,0 +1,185 @@
+# Every push is built and tested on Windows, Mac and Linux.
+# A push to main also becomes a release: v0.1.0, v0.1.1, v0.1.2 ...
+# For a bigger step, change the version in head_lab/Cargo.toml (0.2.0 gives v0.2.0, v0.2.1 ...).
+name: Build and release
+
+on:
+  push:
+    branches: ["**"]
+    paths-ignore: ["**.md"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  # A release is never stopped half way.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: next
+        name: Choose the next version
+        run: |
+          base=$(sed -n 's/^version = "\([0-9]*\.[0-9]*\)\.[0-9]*"$/\1/p' head_lab/Cargo.toml | head -1)
+          test -n "$base"
+          tags=$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY" "v$base.*")
+          last=$(sed -n "s|.*refs/tags/v$base\.\([0-9]*\)$|\1|p" <<< "$tags" | sort -n | tail -1)
+          version="v$base.$(( ${last:--1} + 1 ))"
+          echo "version=$version" | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows, runner: windows-2025, targets: x86_64-pc-windows-msvc, flags: "-C target-feature=+crt-static" }
+          - { name: mac, runner: macos-15, targets: aarch64-apple-darwin x86_64-apple-darwin, flags: "" }
+          # An older Linux on purpose: the program then also starts on older systems.
+          - { name: linux, runner: ubuntu-22.04, targets: x86_64-unknown-linux-gnu, flags: "" }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      HEADLAB_VERSION: ${{ needs.version.outputs.version }}
+      RUSTFLAGS: ${{ matrix.flags }}
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustup target add ${{ matrix.targets }}
+      - name: Get Linux libraries
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy libasound2-dev pkg-config espeak-ng xvfb libgl1-mesa-dri libegl1 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: head_lab
+
+      - name: Test
+        working-directory: head_lab
+        run: cargo test --locked -- --nocapture
+      - name: Build
+        working-directory: head_lab
+        run: for t in ${{ matrix.targets }}; do cargo build --release --locked --target "$t"; done
+
+      - name: Pack
+        run: |
+          mkdir -p out pack/HeadLab
+          built() { echo "head_lab/target/$1/release/head-lab"; }
+          files() { mkdir -p "$1"; cp -r models examples "$1/"; cp README.md LICENSE LICENSE-GNM "$1/"; }
+          case ${{ matrix.name }} in
+            windows)
+              files pack/HeadLab
+              cp "$(built x86_64-pc-windows-msvc).exe" pack/HeadLab/HeadLab.exe
+              (cd pack && 7z a -bso0 "../out/HeadLab-$VERSION-windows.zip" HeadLab) ;;
+            linux)
+              files pack/HeadLab
+              cp "$(built x86_64-unknown-linux-gnu)" pack/HeadLab/HeadLab
+              tar -czf "out/HeadLab-$VERSION-linux.tar.gz" -C pack HeadLab ;;
+            mac)
+              app=pack/HeadLab.app/Contents
+              mkdir -p $app/MacOS
+              files $app/Resources
+              # One program for both kinds of Mac: Apple chip and Intel.
+              lipo -create -output $app/MacOS/HeadLab "$(built aarch64-apple-darwin)" "$(built x86_64-apple-darwin)"
+              cat > $app/Info.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleName</key><string>Head Lab</string>
+            <key>CFBundleExecutable</key><string>HeadLab</string>
+            <key>CFBundleIdentifier</key><string>io.github.praneethkulukuri26.headlab</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION#v}</string>
+            <key>CFBundleVersion</key><string>${VERSION#v}</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          PLIST
+              plutil -lint $app/Info.plist
+              # Signed without an Apple account: enough for the program to start at all.
+              codesign --force --sign - pack/HeadLab.app
+              codesign --verify --strict pack/HeadLab.app
+              (cd pack && ditto -c -k --keepParent HeadLab.app "../out/HeadLab-$VERSION-mac.zip") ;;
+          esac
+          ls -l out
+
+      # Opens the packed program, lets it speak, and keeps pictures of what it showed.
+      - name: Try the packed program
+        if: matrix.name != 'windows' # these Windows machines have no graphics
+        timeout-minutes: 5
+        run: |
+          mkdir -p look tried
+          script="wait 20; shot $PWD/look/open.png; say Bob has a big map; wait 24; shot $PWD/look/speaking-1.png; wait 10; shot $PWD/look/speaking-2.png; wait 200; click 174 572; wait 60; shot $PWD/look/smile.png"
+          if [ ${{ matrix.name }} = mac ]; then
+            ditto -x -k out/*.zip tried
+            tried/HeadLab.app/Contents/MacOS/HeadLab --script "$script"
+          else
+            tar -xzf out/*.tar.gz -C tried
+            LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1400x900x24" tried/HeadLab/HeadLab --script "$script"
+          fi
+          ls -l look
+          test "$(ls look | wc -l)" -eq 4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && matrix.name != 'windows'
+        with:
+          name: look-${{ matrix.name }}
+          path: look
+          retention-days: 7
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: HeadLab-${{ matrix.name }}
+          path: out
+          retention-days: 7
+          if-no-files-found: error
+
+  release:
+    needs: [version, build]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: HeadLab-*
+          path: out
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cat > notes.md <<'NOTES'
+          | Your computer | File |
+          |---|---|
+          | Windows 10 or 11 | `HeadLab-…-windows.zip` |
+          | Mac (Apple chip or Intel, macOS 11 or newer) | `HeadLab-…-mac.zip` |
+          | Linux (64-bit Intel or AMD) | `HeadLab-…-linux.tar.gz` |
+
+          Unpack it and start HeadLab. How to open it the first time: see the [README](https://github.com/PraneethKulukuri26/LightWight-3d-model-Render#get-it).
+          NOTES
+          test "$(ls out | wc -l)" -eq 3
+          gh release create "$VERSION" out/* --target "$GITHUB_SHA" --title "Head Lab $VERSION" --notes-file notes.md --generate-notes

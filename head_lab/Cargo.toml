@@ -6,13 +6,25 @@ license = "MIT"
 description = "A small 3D playground for GNM heads and any other .glb file"
 
 [dependencies]
-eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts"] }
+eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
 glam = "0.30"
 gltf = { version = "1.4", features = ["names", "utils"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 rfd = "0.15"
-windows = { version = "0.101.0", features = ["Win32_Media_Speech", "Win32_Media_Audio", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem", "Win32_Foundation"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
+
+# Windows speaks, plays and reads sound files by itself.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101.0", features = ["Win32_Media_Speech", "Win32_Media_Audio", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem", "Win32_Foundation"] }
+
+[target.'cfg(not(windows))'.dependencies]
+cpal = "0.18"
+symphonia = { version = "0.6", features = ["aac", "aiff", "alac", "caf", "isomp4", "mp3"] }
+
+# So that the Mac and Linux code is tested on Windows too.
+[dev-dependencies]
+cpal = "0.18"
+symphonia = { version = "0.6", features = ["aac", "aiff", "alac", "caf", "isomp4", "mp3"] }
 
 [profile.release]
 opt-level = 3

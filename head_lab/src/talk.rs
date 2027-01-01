@@ -117,16 +117,7 @@ impl Talk {
     /// For tests: the last speech as a .wav file.
     pub fn save_sound(&self, path: &Path) {
         let Some(ready) = &self.last else { return };
-        let data: Vec<u8> = ready.clip.samples.iter().flat_map(|s| s.to_le_bytes()).collect();
-        let (rate, size) = (ready.clip.rate, data.len() as u32);
-        let mut file = b"RIFF".to_vec();
-        file.extend((36 + size).to_le_bytes());
-        file.extend(b"WAVEfmt ");
-        file.extend([16u32.to_le_bytes(), 0x0001_0001u32.to_le_bytes(), rate.to_le_bytes(), (rate * 2).to_le_bytes(), 0x0010_0002u32.to_le_bytes()].concat());
-        file.extend(b"data");
-        file.extend(size.to_le_bytes());
-        file.extend(data);
-        let _ = std::fs::write(path, file);
+        let _ = ready.clip.save_wav(path);
     }
 
     pub fn stop(&mut self) {

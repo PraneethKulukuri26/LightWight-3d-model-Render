@@ -1,20 +1,24 @@
 # Head Lab
 
 A small, light 3D playground for heads, written in Rust. Turn a head, pull its cheeks, change its
-face, and **make it speak with matching lips**. One 7 MB program, no installation, works offline.
+face, and **make it speak with matching lips**. For Windows, Mac and Linux; no installation, works offline.
 
-## Try it (Windows)
+## Get it
 
-1. Press **Code > Download ZIP** and unpack it (or `git clone` this repository).
-2. Start `HeadLab.exe`. The trial head `examples/person1/head_photo_colors.glb` opens by itself.
+Download the newest version from
+**[Releases](https://github.com/PraneethKulukuri26/LightWight-3d-model-Render/releases/latest)**, unpack it
+and start HeadLab. The trial head opens by itself. The program is not signed, so the first time:
 
-Windows may warn about an unknown program, because it is not signed.
-Keep the folders together: to move faces, the program needs `models/v4_0/gnm_head.npz`.
+- **Windows:** if "Windows protected your PC" appears, press *More info*, then *Run anyway*.
+- **Mac:** open it once, then go to *System Settings > Privacy & Security* and press *Open Anyway*.
+- **Linux:** run `./HeadLab` in the unpacked folder. For typed speech, first `sudo apt install espeak-ng`.
+
+Keep the files together: to move faces, the program needs `models/v4_0/gnm_head.npz`.
 
 ## What it does
 
-- **Speech:** type a sentence, or use a recording (wav, mp3, m4a, wma, flac; WhatsApp voice notes
-  also need [ffmpeg](https://ffmpeg.org)). The lips, jaw and tongue follow the words.
+- **Speech:** type a sentence, or use a recording (wav, mp3, m4a, flac and more; WhatsApp
+  voice notes also need [ffmpeg](https://ffmpeg.org)). The lips, jaw and tongue follow the words.
 - **Expressions:** 20 ready-made ones, or mix your own. Head and eyes can follow the mouse.
 - **Face shape:** random people, or any of GNM's 636 controls.
 - **Hands-on tools:** pull, puff, dent, smooth, poke and paint, with jelly movement and undo.
@@ -22,20 +26,23 @@ Keep the folders together: to move faces, the program needs `models/v4_0/gnm_hea
 
 ## Good to know
 
-- Only Windows for now, because speech uses Windows' own voices.
-- Typed text has exact lip timing. Recordings are understood by a small network that was taught
-  with three English computer voices, so other voices and languages are less exact.
+- Typed text uses the voices of your computer. On Windows the lip timing is exact.
+- On Mac and Linux, and for recordings everywhere, a small network listens and finds the mouth shapes.
+  It was taught with three English computer voices, so other voices and languages are less exact.
 - Nothing is sent anywhere.
 
 ## Build it yourself
 
-Install [Rust](https://rustup.rs), then:
+Install [Rust](https://rustup.rs) (on Linux also `sudo apt install libasound2-dev pkg-config`), then:
 
     cd head_lab
     cargo test
     cargo build --release
 
-The program is then `head_lab/target/release/head-lab.exe`. More in [head_lab/README.md](head_lab/README.md).
+The program is then in `head_lab/target/release`. More in [head_lab/README.md](head_lab/README.md).
+
+Every push to `main` is tested, built for the three systems and published under Releases with the next
+version number. For a bigger step, change `version` in `head_lab/Cargo.toml`.
 
 ## Credits and licences
 

@@ -1,28 +1,18 @@
 //! Windows' own speech and sound: turns text into a voice with the time of every sound,
 //! plays it, and reads recordings. Everything stays on this computer.
 
+use super::{Clip, LONGEST, TOO_LONG};
 use crate::mouth::Shape;
 use crate::speech::Sound;
 use std::path::Path;
-use windows::Win32::Foundation::HGLOBAL;
-use windows::Win32::Media::{MMTIME, TIME_BYTES, TIME_MS, TIME_SAMPLES};
-use windows::Win32::Media::Audio::*;
-use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::Media::Speech::*;
-use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
-use windows::Win32::System::Com::*;
-use windows::core::{GUID, HSTRING, PCWSTR, PWSTR, w};
-
-pub struct Clip {
-    pub samples: Vec<i16>,
-    pub rate: u32,
-}
-
-impl Clip {
-    pub fn seconds(&self) -> f32 {
-        self.samples.len() as f32 / self.rate as f32
-    }
-}
+use ::windows::Win32::Foundation::HGLOBAL;
+use ::windows::Win32::Media::{MMTIME, TIME_BYTES, TIME_MS, TIME_SAMPLES};
+use ::windows::Win32::Media::Audio::*;
+use ::windows::Win32::Media::MediaFoundation::*;
+use ::windows::Win32::Media::Speech::*;
+use ::windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
+use ::windows::Win32::System::Com::*;
+use ::windows::core::{GUID, HSTRING, PCWSTR, PWSTR, w};
 
 /// The wave format description that a speech stream expects.
 const WAVE: GUID = GUID::from_u128(0xC31ADBAE_527F_4FF5_A230_F62BB61FF70C);
@@ -245,32 +235,14 @@ impl Drop for Player {
 // ---- recordings ----
 
 /// Reads any sound file Windows can play (wav, mp3, m4a, wma, flac...), or the sound of a video.
-pub fn read_recording(path: &Path) -> Result<Clip, String> {
+pub fn read(path: &Path) -> Result<Clip, String> {
     start_com();
     unsafe {
         plain(MFStartup(MF_VERSION, MFSTARTUP_LITE), "Windows cannot read sound files")?;
         let result = decode(path);
         let _ = MFShutdown();
-        // Windows does not know the kind of sound file that WhatsApp sends; ffmpeg does.
-        result.or_else(|e| with_ffmpeg(path).ok_or(e))
+        result
     }
-}
-
-fn with_ffmpeg(path: &Path) -> Option<Clip> {
-    use std::os::windows::process::CommandExt;
-    const NO_WINDOW: u32 = 0x0800_0000;
-    if !path.is_file() {
-        return None;
-    }
-    let out = std::process::Command::new("ffmpeg")
-        .args(["-v", "error", "-nostdin", "-i"])
-        .arg(path)
-        .args(["-vn", "-t", "600", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"])
-        .creation_flags(NO_WINDOW)
-        .output()
-        .ok()?;
-    let samples: Vec<i16> = out.stdout.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
-    (out.status.success() && !samples.is_empty()).then_some(Clip { samples, rate: 48000 })
 }
 
 unsafe fn decode(path: &Path) -> Result<Clip, String> {
@@ -315,8 +287,8 @@ unsafe fn decode(path: &Path) -> Result<Clip, String> {
             if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
                 break;
             }
-            if samples.len() > rate as usize * 600 {
-                return Err("This is longer than 10 minutes. Please use a shorter recording".into());
+            if samples.len() > rate as usize * LONGEST {
+                return Err(TOO_LONG.into());
             }
         }
         if samples.is_empty() {

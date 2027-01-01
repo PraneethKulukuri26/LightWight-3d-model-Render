@@ -926,7 +926,9 @@ fn find_models(folders: &[PathBuf]) -> Vec<PathBuf> {
 fn find_home() -> Option<PathBuf> {
     let starts = [std::env::current_exe().ok(), std::env::current_dir().ok()];
     starts.into_iter().flatten().find_map(|s| {
-        s.ancestors().find(|a| a.join("models/v4_0/gnm_head.npz").exists()).map(Path::to_path_buf)
+        // A Mac app keeps its files in the Resources folder.
+        let places = s.ancestors().flat_map(|a| [a.to_path_buf(), a.join("Resources")]);
+        places.into_iter().find(|a| a.join("models/v4_0/gnm_head.npz").exists())
     })
 }
 
@@ -949,7 +951,10 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Head Lab")
+            .with_title(match option_env!("HEADLAB_VERSION") {
+                Some(version) => format!("Head Lab {version}"),
+                None => "Head Lab".into(),
+            })
             .with_inner_size([1280.0, 820.0])
             .with_min_inner_size([720.0, 480.0])
             .with_drag_and_drop(true),
