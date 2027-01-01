@@ -201,8 +201,31 @@ pub fn sounds_in(heard: &[[f32; SHAPES]], change: f32) -> Vec<Sound> {
             _ => out.push(Sound { at: i as f32 / RATE, long: 1.0 / RATE, shape: ALL[*k], loud: 1.0 }),
         }
     }
+    let mut last_end = 0.0;
+    for i in 0..out.len() {
+        // Lips need a moment to shut, so a very short closing borrows time from its neighbours.
+        let missing = CLOSING - out[i].long;
+        if out[i].shape == Shape::Mbp && missing > 0.0 {
+            let spare = |s: Option<&Sound>| s.map_or(0.0, |s| (s.long - 0.02).max(0.0));
+            let before = (missing / 2.0).min(if i > 0 { spare(out.get(i - 1)) } else { 0.0 });
+            let after = (missing - before).min(spare(out.get(i + 1)));
+            if i > 0 {
+                out[i - 1].long -= before;
+            }
+            out[i].at -= before;
+            out[i].long += before + after;
+            if let Some(next) = out.get_mut(i + 1) {
+                next.at += after;
+                next.long -= after;
+            }
+        }
+        debug_assert!(out[i].at >= last_end - 1e-3);
+        last_end = out[i].at;
+    }
     out
 }
+/// The shortest time the lips stay shut, in seconds.
+const CLOSING: f32 = 0.06;
 
 /// Everything at once: recording in, mouth sounds out.
 pub fn listen(samples: &[i16], rate: u32) -> Vec<Sound> {
@@ -361,6 +384,33 @@ mod tests {
                 "change {change} closed {closed}: opening off by {:.1} mm (a still mouth: {:.1}), match {match_:.2}; corners off by {:.1} mm ({:.1}); lips close {shut} of {wanted}, wrongly {wrong} of {said}",
                 error[0] / moments, still[0] / moments, error[1] / moments, still[1] / moments,
             );
+        }
+    }
+
+    /// Lips found by listening must really shut too, also for very short sounds.
+    #[test]
+    fn heard_lips_close() {
+        let row = |s: Shape| std::array::from_fn(|k| if k == s as usize { 0.0 } else { -9.0 });
+        for length in 1..8 {
+            let mut heard = vec![row(Shape::Aa); 20];
+            heard.extend(vec![row(Shape::Mbp); length]);
+            heard.extend(vec![row(Shape::Ee); 20]);
+            let sounds = sounds_in(&heard, CHANGE);
+            let all: f32 = sounds.iter().map(|s| s.long).sum();
+            assert!((all - heard.len() as f32 / RATE).abs() < 1e-3);
+            let track = Track::new(&sounds, all);
+            let shut = track.rows.iter().map(|r| r[Shape::Mbp as usize]).fold(0.0, f32::max);
+            println!("{length} moments: closed by {shut:.2}");
+            assert!(shut > 0.95);
+        }
+        for name in voice::names().into_iter().take(3) {
+            let (clip, _) = voice::speak("Bob put five big boats by the map.", &name, 0).unwrap();
+            let sounds = listen(&clip.samples, clip.rate);
+            let track = Track::new(&sounds, clip.seconds());
+            for s in sounds.iter().filter(|s| s.shape == Shape::Mbp) {
+                let shut = (0..=10).map(|k| track.at(s.at + s.long * k as f32 / 10.0)[Shape::Mbp as usize]).fold(0.0, f32::max);
+                assert!(shut > 0.93, "{name}: {shut} at {:?}", s);
+            }
         }
     }
 
