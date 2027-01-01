@@ -130,7 +130,7 @@ impl HeadLab {
            script: Option<script::Script>) -> Result<Self, String> {
         let gl = cc.gl.clone().ok_or("this computer has no OpenGL")?;
         let renderer = Arc::new(Mutex::new(view::Renderer::new(&gl)?));
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        cc.egui_ctx.set_theme(egui::Theme::Dark); // also on a computer in light mode
         cc.egui_ctx.all_styles_mut(|s| {
             s.spacing.item_spacing = egui::vec2(6.0, 6.0);
             s.spacing.slider_width = 130.0;
